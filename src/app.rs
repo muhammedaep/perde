@@ -13,6 +13,7 @@ use objc2_web_kit::*;
 
 use crate::geometry::{self, Rect};
 use crate::link;
+use crate::update::{self, Updater};
 
 const HOME: &str = "https://www.youtube.com/";
 const PAGE_JS: &str = include_str!("page.js");
@@ -134,6 +135,7 @@ struct Ivars {
     resizes: Cell<u32>,
     world: OnceCell<Retained<WKContentWorld>>,
     pin_item: OnceCell<Retained<NSMenuItem>>,
+    updater: OnceCell<Updater>,
     /// None: henüz hiçbir sayfa bildirmedi.
     watching: Cell<Option<bool>>,
     pinned: Cell<bool>,
@@ -253,6 +255,25 @@ define_class!(
             self.set_pinned(!self.ivars().pinned.get());
         }
 
+        #[unsafe(method(perdeUpdate:))]
+        fn check_update(&self, _s: Option<&AnyObject>) {
+            if let Some(updater) = self.ivars().updater.get() {
+                self.window().setLevel(NSNormalWindowLevel);
+                updater.check();
+            }
+        }
+
+        // Güncelleme penceresi, hep üstte duran videonun arkasında kalmasın.
+        #[unsafe(method(standardUserDriverWillHandleShowingUpdate:forUpdate:state:))]
+        fn update_shown(&self, _handled: bool, _item: &AnyObject, _state: &AnyObject) {
+            self.window().setLevel(NSNormalWindowLevel);
+        }
+
+        #[unsafe(method(standardUserDriverWillFinishUpdateSession))]
+        fn update_finished(&self) {
+            self.apply_level();
+        }
+
         #[unsafe(method(perdeBrowse:))]
         fn browse(&self, _s: Option<&AnyObject>) {
             self.load(HOME);
@@ -298,6 +319,9 @@ impl App {
 
     fn start(&self) {
         let mtm = self.mtm();
+        if let Some(updater) = Updater::start(mtm, self) {
+            let _ = self.ivars().updater.set(updater);
+        }
         self.build_menu();
 
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1100.0, 700.0));
@@ -565,7 +589,7 @@ impl App {
     fn set_pinned(&self, on: bool) {
         self.ivars().pinned.set(on);
         let window = self.window();
-        window.setLevel(if on { NSFloatingWindowLevel } else { NSNormalWindowLevel });
+        self.apply_level();
         window.setCollectionBehavior(if on {
             NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenPrimary
         } else {
@@ -573,6 +597,10 @@ impl App {
         });
         write("ustte", if on { "1" } else { "0" });
         self.show_pinned();
+    }
+
+    fn apply_level(&self) {
+        self.window().setLevel(if self.ivars().pinned.get() { NSFloatingWindowLevel } else { NSNormalWindowLevel });
     }
 
     fn show_pinned(&self) {
@@ -605,6 +633,9 @@ impl App {
         };
 
         let app = menu("Perde");
+        if self.ivars().updater.get().is_some() {
+            add(&app, "Güncellemeleri Denetle…", sel!(perdeUpdate:), "", true);
+        }
         add(&app, "Perde'yi Gizle", sel!(hide:), "h", false);
         add(&app, "Perde'den Çık", sel!(terminate:), "q", false);
 
@@ -658,6 +689,12 @@ fn write(key: &str, value: &str) {
 }
 
 pub fn run() {
+    // Yayın betiği için: pencere açmadan, imzalı pakette güncelleyicinin yüklendiğini doğrular.
+    if std::env::args().any(|a| a == "--kendini-sina") {
+        let ok = update::load().is_some();
+        println!("güncelleyici: {}", if ok { "yüklendi" } else { "YÜKLENEMEDİ" });
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     let mtm = MainThreadMarker::new().expect("ana iş parçacığı");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);

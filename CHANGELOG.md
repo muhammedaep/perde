@@ -9,3 +9,4 @@
 - Hep üstte durur; ⌘T ile açılıp kapanır.
 - Kopyaladığın bağlantı ⌘V ile, sürüklediğin bağlantı bırakınca açılır.
 - Görüntüden tutup taşınır; yerini ve boyutunu hatırlar.
+- Yeni sürümleri kendisi bulup kurar.
