@@ -412,6 +412,10 @@ impl App {
                 b.setHidden(watching);
             }
         }
+        // Gezinirken başlık çubuğu sayfanın üstünde durur: düğmeler menüyü örtmez, pencere oradan taşınır.
+        let mask = window.styleMask();
+        let full = NSWindowStyleMask::FullSizeContentView;
+        window.setStyleMask(if watching { mask | full } else { mask & !full });
         // Gezinirken sayfa okunacak kadar geniş, oynatırken en son bırakılan yerde.
         let name = if watching { PLAYER_FRAME } else { BROWSE_FRAME };
         if !watching {
