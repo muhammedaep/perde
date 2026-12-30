@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="isik" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF3D6"/><stop offset="1" stop-color="#FFC979"/></linearGradient>
+    <linearGradient id="kumas" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#123F46"/><stop offset=".45" stop-color="#2C8C8E"/><stop offset="1" stop-color="#0E343B"/></linearGradient>
+    <clipPath id="kare"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+  <g clip-path="url(#kare)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#isik)"/>
+    <path transform="translate(512 512) scale(.86) translate(-548 -512)" d="M452 408c0-22 24-36 43-25l170 104c18 11 18 39 0 50L495 641c-19 11-43-3-43-25z" fill="#0E343B"/>
+    <g id="yan">
+      <path d="M330 100h92c0 250-60 420-210 560l-20-20C300 480 330 300 330 100z" fill="url(#kumas)"/>
+      <path d="M230 100h104c0 230-40 400-140 540l-34-10C220 460 230 290 230 100z" fill="url(#kumas)"/>
+      <path d="M100 100h136c0 220-20 390-76 540h-60z" fill="url(#kumas)"/>
+      <path d="M100 640h72c60 90 70 190 60 284H100z" fill="url(#kumas)"/>
+      <path d="M160 652h52c70 80 100 180 96 272h-84c4-100-14-190-64-272z" fill="url(#kumas)"/>
+      <path d="M100 622h112c14 0 14 44 0 44H100z" fill="#FFC979"/>
+    </g>
+    <use href="#yan" transform="matrix(-1 0 0 1 1024 0)"/>
+    <rect x="100" y="100" width="824" height="70" fill="#0E343B"/>
+  </g>
+</svg>
