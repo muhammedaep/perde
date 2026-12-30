@@ -73,6 +73,33 @@ define_class!(
             }
         }
 
+        // WebKit sayfaya bırakılan bağlantıyı açmaz; video bağlantısını pencere kendisi alır.
+        #[unsafe(method(draggingEntered:))]
+        fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            if dragged_video(info).is_some() {
+                return NSDragOperation::Copy;
+            }
+            unsafe { msg_send![super(self), draggingEntered: info] }
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn drag_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            if dragged_video(info).is_some() {
+                return NSDragOperation::Copy;
+            }
+            unsafe { msg_send![super(self), draggingUpdated: info] }
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn dropped(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            if let Some(url) = dragged_video(info) {
+                self.load(&url);
+                true
+            } else {
+                unsafe { msg_send![super(self), performDragOperation: info] }
+            }
+        }
+
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             if !self.ivars().moved.take() {
@@ -86,6 +113,12 @@ impl Web {
     fn new(mtm: MainThreadMarker, frame: NSRect, config: &WKWebViewConfiguration) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(WebIvars::default());
         unsafe { msg_send![super(this), initWithFrame: frame, configuration: config] }
+    }
+
+    fn load(&self, url: &str) {
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
+            unsafe { self.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+        }
     }
 }
 
@@ -341,9 +374,7 @@ impl App {
     }
 
     fn load(&self, url: &str) {
-        if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
-            unsafe { self.web().loadRequest(&NSURLRequest::requestWithURL(&url)) };
-        }
+        self.web().load(url);
     }
 
     fn js(&self, code: &str) {
@@ -597,6 +628,11 @@ impl App {
 
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&bar));
     }
+}
+
+fn dragged_video(info: &ProtocolObject<dyn NSDraggingInfo>) -> Option<String> {
+    let board = info.draggingPasteboard();
+    unsafe { [NSPasteboardTypeURL, NSPasteboardTypeString] }.into_iter().find_map(|t| link::watch_url(&board.stringForType(t)?.to_string()))
 }
 
 fn rect(r: NSRect) -> Rect {
