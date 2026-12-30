@@ -2,12 +2,13 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
-use block2::DynBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
+use objc2_quartz_core::{CATransaction, CATransform3D};
 use objc2_web_kit::*;
 
 use crate::geometry::{self, Rect};
@@ -17,6 +18,7 @@ const HOME: &str = "https://www.youtube.com/";
 const PAGE_JS: &str = include_str!("page.js");
 const PLAYER_FRAME: &str = "oynatici";
 const BROWSE_FRAME: &str = "gezinme";
+const FILL: NSAutoresizingMaskOptions = NSAutoresizingMaskOptions::ViewWidthSizable.union(NSAutoresizingMaskOptions::ViewHeightSizable);
 
 // ---- Web görünümü: görüntünün üstünden tutup pencereyi taşımak için ----
 
@@ -74,6 +76,10 @@ impl Web {
 struct Ivars {
     window: OnceCell<Retained<NSWindow>>,
     web: OnceCell<Retained<Web>>,
+    /// Çekme başladığında sayfanın yerleşmiş olduğu boyut; bu sürede yalnız görüntüsü ölçeklenir.
+    drawn: Cell<Option<NSSize>>,
+    /// Kaçıncı çekme: eskisinden geç gelen haber yenisine karışmasın.
+    resizes: Cell<u32>,
     world: OnceCell<Retained<WKContentWorld>>,
     pin_item: OnceCell<Retained<NSMenuItem>>,
     /// None: henüz hiçbir sayfa bildirmedi.
@@ -126,11 +132,18 @@ define_class!(
         #[unsafe(method(windowWillStartLiveResize:))]
         fn live_start(&self, _n: &NSNotification) {
             self.js("window.perde?.live(true)");
+            self.begin_scaling();
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn resized(&self, _n: &NSNotification) {
+            self.scale_page();
         }
 
         #[unsafe(method(windowDidEndLiveResize:))]
         fn live_end(&self, _n: &NSNotification) {
             self.js("window.perde?.live(false)");
+            self.end_scaling();
             self.save_frame();
         }
 
@@ -254,7 +267,11 @@ impl App {
 
         let world = unsafe { WKContentWorld::worldWithName(ns_string!("perde"), mtm) };
         let web = self.build_web(frame, &world);
-        window.setContentView(Some(&web));
+        let host = NSView::initWithFrame(NSView::alloc(mtm), frame);
+        host.setWantsLayer(true);
+        web.setAutoresizingMask(FILL);
+        host.addSubview(&web);
+        window.setContentView(Some(&host));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
 
         let iv = self.ivars();
@@ -394,6 +411,72 @@ impl App {
         if !window.styleMask().contains(NSWindowStyleMask::FullScreen) {
             window.setFrame_display(target, true);
         }
+    }
+
+    // WebKit sayfayı ayrı süreçte, pencerenin 1-2 kare gerisinden yerleştirir; hızlı çekerken kenarda boşluk kalır.
+    // Oran sabit olduğundan çekme boyunca sayfa yerinde durur, son görüntüsü pencereyle aynı karede ölçeklenir.
+
+    fn begin_scaling(&self) {
+        let iv = self.ivars();
+        iv.resizes.set(iv.resizes.get() + 1);
+        iv.drawn.set(None);
+        self.clip_page(true);
+        self.scale_page();
+        if iv.watching.get() == Some(true) && iv.ratio.get().is_some() {
+            self.web().setAutoresizingMask(NSAutoresizingMaskOptions::empty());
+            iv.drawn.set(Some(self.web().frame().size));
+        }
+    }
+
+    fn end_scaling(&self) {
+        let iv = self.ivars();
+        if iv.drawn.get().is_none() {
+            return;
+        }
+        let web = self.web();
+        if let Some(host) = unsafe { web.superview() } {
+            web.setFrame(host.bounds());
+        }
+        web.setAutoresizingMask(FILL);
+        self.clip_page(false);
+        self.scale_page();
+        // Yeni yerleşim ekrana geldiği anda ölçek kalkar; arada yanlış boyda kare görünmez.
+        let (this, resize) = (self.retain(), iv.resizes.get());
+        let done = RcBlock::new(move || {
+            if this.ivars().resizes.get() == resize {
+                this.ivars().drawn.set(None);
+                this.clip_page(true);
+                this.scale_page();
+            }
+        });
+        let after = sel!(_doAfterNextPresentationUpdate:);
+        if web.respondsToSelector(after) {
+            let _: () = unsafe { msg_send![web, _doAfterNextPresentationUpdate: &*done] };
+        } else {
+            done.call(());
+        }
+    }
+
+    /// Küçülen web görünümü, henüz eski (büyük) boydaki görüntüyü kenarından keser; geçiş bitene dek kesmesin.
+    fn clip_page(&self, on: bool) {
+        if let Some(layers) = self.web().layer().and_then(|l| unsafe { l.sublayers() }) {
+            layers.iter().for_each(|l| l.setMasksToBounds(on));
+        }
+    }
+
+    fn scale_page(&self) {
+        let iv = self.ivars();
+        let Some(web) = iv.web.get() else { return };
+        let Some(host) = (unsafe { web.superview() }) else { return };
+        let Some(layer) = host.layer() else { return };
+        let (room, page) = (host.bounds().size, web.frame().size);
+        let (x, y) = iv.drawn.get().map_or((1.0, 1.0), |d| (room.width / d.width, room.height / d.height));
+        // Sayfanın görüntüsü sol üstten başlar, katmanın sıfırı sol alttadır.
+        let up = if iv.drawn.get().is_some() { room.height - page.height * y } else { 0.0 };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        layer.setSublayerTransform(CATransform3D { m11: x, m12: 0.0, m13: 0.0, m14: 0.0, m21: 0.0, m22: y, m23: 0.0, m24: 0.0, m31: 0.0, m32: 0.0, m33: 1.0, m34: 0.0, m41: 0.0, m42: up, m43: 0.0, m44: 1.0 });
+        CATransaction::commit();
     }
 
     fn apply_ratio(&self, animate: bool) {

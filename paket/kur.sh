@@ -7,7 +7,7 @@ cargo build --release
 app=dist/Perde.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp target/release/perde "$app/Contents/MacOS/perde"
+cp "${CARGO_TARGET_DIR:-target}/release/perde" "$app/Contents/MacOS/perde"
 cp paket/Info.plist "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 du -sh "$app"
