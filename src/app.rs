@@ -26,6 +26,8 @@ const FILL: NSAutoresizingMaskOptions = NSAutoresizingMaskOptions::ViewWidthSiza
 struct WebIvars {
     down: RefCell<Option<Retained<NSEvent>>>,
     drag: Cell<bool>,
+    /// Bu basışla pencere taşındı; kalanı sayfaya gitmez.
+    moved: Cell<bool>,
 }
 
 define_class!(
@@ -45,6 +47,7 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             self.ivars().drag.set(false);
+            self.ivars().moved.set(false);
             self.ivars().down.replace(Some(event.copy()));
             unsafe { msg_send![super(self), mouseDown: event] }
         }
@@ -56,9 +59,25 @@ define_class!(
                 && let (Some(window), Some(down)) = (self.window(), self.ivars().down.take())
             {
                 window.performWindowDragWithEvent(&down);
-                return;
+                // Sayfada düğme basılı kalmasın; pencerenin dışında bırakıldığı için tık da sayılmaz.
+                let up = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                    NSEventType::LeftMouseUp, NSPoint::new(-10000.0, -10000.0), NSEventModifierFlags::empty(), event.timestamp(), event.windowNumber(), None, event.eventNumber(), 1, 0.0,
+                );
+                if let Some(up) = up {
+                    let _: () = unsafe { msg_send![super(self), mouseUp: &*up] };
+                }
+                self.ivars().moved.set(true);
             }
-            unsafe { msg_send![super(self), mouseDragged: event] }
+            if !self.ivars().moved.get() {
+                unsafe { msg_send![super(self), mouseDragged: event] }
+            }
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            if !self.ivars().moved.take() {
+                unsafe { msg_send![super(self), mouseUp: event] }
+            }
         }
     }
 );
